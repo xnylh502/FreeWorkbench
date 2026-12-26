@@ -7,6 +7,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -23,14 +26,60 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest
+      - name: Prepare Release Keystore
+        run: |
+          keytool -genkeypair -v -keystore release.keystore -storetype PKCS12 \
+            -alias freeworkbench -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass freeworkbench2026 -keypass freeworkbench2026 \
+            -dname "CN=FreeWorkbench, OU=Community, O=FreeWorkbench, L=Tokyo, ST=Tokyo, C=JP"
 
-      - name: Build Release APK
-        run: ./gradlew assembleRelease
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Build Signed Release APK
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Rename Release APK
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            APK_NAME="FreeWorkbench-${TAG_NAME}.apk"
+          else
+            APK_NAME="FreeWorkbench-latest.apk"
+          fi
+          cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
+          echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+          ls -lh "${APK_NAME}"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: FreeWorkbench-APK
-          path: app/build/outputs/apk/release/*.apk
+          path: ${{ env.APK_NAME }}
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          cat <<'EOF' > release-notes.md
+          ## 免费工作台 (FreeWorkbench)
+
+          零 API Key · ChatGPT 前端美学 · 全网免 Key 免费模型自动发现与限流无感顺延切换的原生 Android AI 客户端。
+
+          ### 核心亮点
+          - **零密钥开箱即用**：内置并动态探测 Pollinations Classic、LLM7 Free Turbo、AI Horde 分布式集群（20+ 在线聊天模型 / 130+ 生图模型）及 Hugging Face 公开 ZeroGPU Spaces。
+          - **可视化通道切换轴 (Switch Axis)**：遇 429 限流、额度耗尽、排队过久或节点异常时不报错中断，实时顺延切换下一通道，并在切换轴每个节点明确标注真实模型型号、来源、耗时与冷却状态。
+          - **三大独立工作环境 + 通道雷达**：
+            - **自由对话工作台**：ChatGPT 浅色 / 深灰 / 纯黑 OLED 主题、侧边历史抽屉、流式 Markdown & 代码块一键复制
+            - **免 Key 生图工作台**：风格/比例预设、画廊全屏预览、保存相册、一键传入图生视频
+            - **免 Key 视频工作台**：文生视频 / 图生视频、混合首帧兜底、内置 Media3 播放器与 MP4 保存
+            - **全网免费通道雷达**：一键扫描全网免费节点，支持添加自定义免 Key OpenAI 接口、HF Space 或远程 JSON 订阅
+
+          ### 安装说明
+          点击下方 Assets 中的 APK 文件直接下载，支持 Android 7.0+ (API 24+) 设备直接安装。
+          EOF
+          gh release create "${TAG}" "${APK_NAME}" \
+            --title "免费工作台 ${TAG} (Android 签名安装包)" \
+            --notes-file release-notes.md
