@@ -23,6 +23,7 @@ data class AppSettings(
     val routingStrategy: RoutingStrategy = RoutingStrategy.PRIORITY_CASCADE,
     val defaultSystemPrompt: String = "你是一个简洁、真诚、乐于助人的 AI 助手，默认使用与用户相同的语言回复。",
     val autoDiscoverOnLaunch: Boolean = true,
+    val autoTranslateMediaPrompts: Boolean = true,
     val allowHybridVideoFallback: Boolean = true,
     val includeTinyModels: Boolean = true,
     val maxContextMessages: Int = 14,

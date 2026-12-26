@@ -28,10 +28,12 @@ import com.freeworkbench.app.data.model.WorkbenchSnapshot
 import com.freeworkbench.app.data.network.ChannelCatalog
 import com.freeworkbench.app.data.network.ChannelDiscoveryEngine
 import com.freeworkbench.app.data.network.ChannelRouterEngine
+import com.freeworkbench.app.data.network.PromptTranslatorEngine
 import com.freeworkbench.app.data.network.RoutedResult
 import com.freeworkbench.app.data.storage.WorkbenchRepository
 import com.freeworkbench.app.util.MediaSaver
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -88,6 +91,7 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
     private val repo = WorkbenchRepository(application.applicationContext)
     private val discoveryEngine = ChannelDiscoveryEngine()
     private val router = ChannelRouterEngine()
+    private val promptTranslator = PromptTranslatorEngine(router)
 
     private val _uiState = MutableStateFlow(WorkbenchUiState())
     val uiState: StateFlow<WorkbenchUiState> = _uiState.asStateFlow()
@@ -391,7 +395,6 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
         val cleanPrompt = rawPrompt.trim()
         if (cleanPrompt.isEmpty() || _uiState.value.isImageBusy) return
 
-        val finalPrompt = if (style.promptSuffix.isNotBlank()) "$cleanPrompt, ${style.promptSuffix}" else cleanPrompt
         val jobId = newId("img")
         val item = GeneratedImageItem(
             id = jobId,
@@ -409,22 +412,64 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
         imageJob = viewModelScope.launch {
             try {
                 val state = _uiState.value
+                var prefixHops = emptyList<SwitchHop>()
+                val baseEnglishPrompt = if (state.settings.autoTranslateMediaPrompts) {
+                    val tr = promptTranslator.translateForMedia(
+                        rawPrompt = cleanPrompt,
+                        targetModality = ChannelModality.IMAGE,
+                        chatChannels = state.channels,
+                        onHopUpdated = { hop ->
+                            updateImageItem(jobId) {
+                                it.copy(
+                                    switchAxis = listOf(hop),
+                                    finalModelId = hop.modelId,
+                                    finalProviderName = hop.providerName,
+                                )
+                            }
+                        },
+                        onChannelStateChanged = ::mutateChannel,
+                    )
+                    if (tr.translatorHop != null) {
+                        prefixHops = listOf(tr.translatorHop)
+                    }
+                    tr.englishPrompt
+                } else {
+                    cleanPrompt
+                }
+
+                val finalPrompt = if (style.promptSuffix.isNotBlank()) {
+                    "$baseEnglishPrompt, ${style.promptSuffix}"
+                } else {
+                    baseEnglishPrompt
+                }
+                val finalNeg = if (state.settings.autoTranslateMediaPrompts) {
+                    promptTranslator.translateNegativePromptIfNeeded(negativePrompt.trim())
+                } else {
+                    negativePrompt.trim()
+                }
+
+                if (finalPrompt != cleanPrompt) {
+                    updateImageItem(jobId) { it.copy(translatedPrompt = finalPrompt) }
+                }
+
+                val latestState = _uiState.value
                 val routed = router.routeImage(
-                    channels = state.channels,
-                    strategy = state.settings.routingStrategy,
-                    pinnedChannelId = if (excludeIds.isEmpty()) state.pinnedImageChannelId else null,
+                    channels = latestState.channels,
+                    strategy = latestState.settings.routingStrategy,
+                    pinnedChannelId = if (excludeIds.isEmpty()) latestState.pinnedImageChannelId else null,
                     excludeChannelIds = excludeIds,
                     prompt = finalPrompt,
-                    negativePrompt = negativePrompt.trim(),
+                    negativePrompt = finalNeg,
                     width = ratio.width,
                     height = ratio.height,
                     newOutputFile = { repo.newMediaFile("img", "jpg") },
                     onAxisUpdated = { hops ->
+                        val mergedAxis = prefixHops + hops
                         updateImageItem(jobId) {
                             it.copy(
-                                switchAxis = hops,
-                                finalModelId = hops.lastOrNull()?.modelId ?: it.finalModelId,
-                                finalProviderName = hops.lastOrNull()?.providerName ?: it.finalProviderName,
+                                switchAxis = mergedAxis,
+                                finalModelId = mergedAxis.lastOrNull()?.modelId ?: it.finalModelId,
+                                finalProviderName = mergedAxis.lastOrNull()?.providerName ?: it.finalProviderName,
                             )
                         }
                     },
@@ -440,13 +485,13 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
                                 status = MediaJobStatus.COMPLETED,
                                 finalModelId = routed.resolvedModelId,
                                 finalProviderName = routed.winningChannel.providerDisplayName,
-                                switchAxis = routed.switchAxis,
+                                switchAxis = prefixHops + routed.switchAxis,
                             )
                         }
                     }
                     is RoutedResult.Exhausted -> {
                         updateImageItem(jobId) {
-                            it.copy(status = MediaJobStatus.EXHAUSTED, switchAxis = routed.switchAxis)
+                            it.copy(status = MediaJobStatus.EXHAUSTED, switchAxis = prefixHops + routed.switchAxis)
                         }
                     }
                 }
@@ -537,27 +582,65 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
         videoJob = viewModelScope.launch {
             try {
                 val state = _uiState.value
+                var prefixHops = emptyList<SwitchHop>()
+                val finalPrompt = if (state.settings.autoTranslateMediaPrompts) {
+                    val tr = promptTranslator.translateForMedia(
+                        rawPrompt = cleanPrompt,
+                        targetModality = ChannelModality.VIDEO,
+                        isImageToVideo = mode == VideoGenerationMode.IMAGE_TO_VIDEO,
+                        chatChannels = state.channels,
+                        onHopUpdated = { hop ->
+                            updateVideoItem(jobId) {
+                                it.copy(
+                                    switchAxis = listOf(hop),
+                                    finalModelId = hop.modelId,
+                                    finalProviderName = hop.providerName,
+                                )
+                            }
+                        },
+                        onChannelStateChanged = ::mutateChannel,
+                    )
+                    if (tr.translatorHop != null) {
+                        prefixHops = listOf(tr.translatorHop)
+                    }
+                    tr.englishPrompt
+                } else {
+                    cleanPrompt
+                }
+
+                val finalNeg = if (state.settings.autoTranslateMediaPrompts) {
+                    promptTranslator.translateNegativePromptIfNeeded(negativePrompt.trim())
+                } else {
+                    negativePrompt.trim()
+                }
+
+                if (finalPrompt != cleanPrompt) {
+                    updateVideoItem(jobId) { it.copy(translatedPrompt = finalPrompt) }
+                }
+
+                val latestState = _uiState.value
                 val refFile = sourceImagePath?.takeIf { it.isNotBlank() }?.let { File(it) }
                 val routed = router.routeVideo(
-                    channels = state.channels,
-                    strategy = state.settings.routingStrategy,
-                    pinnedChannelId = state.pinnedVideoChannelId,
+                    channels = latestState.channels,
+                    strategy = latestState.settings.routingStrategy,
+                    pinnedChannelId = latestState.pinnedVideoChannelId,
                     mode = mode,
-                    prompt = cleanPrompt,
-                    negativePrompt = negativePrompt.trim(),
+                    prompt = finalPrompt,
+                    negativePrompt = finalNeg,
                     width = resolution.width,
                     height = resolution.height,
                     durationSec = durationSec,
                     sourceImageFile = refFile,
-                    allowHybridFallback = state.settings.allowHybridVideoFallback,
+                    allowHybridFallback = latestState.settings.allowHybridVideoFallback,
                     newImageFile = { repo.newMediaFile("kf", "jpg") },
                     newVideoFile = { repo.newMediaFile("vid", "mp4") },
                     onAxisUpdated = { hops ->
+                        val mergedAxis = prefixHops + hops
                         updateVideoItem(jobId) {
                             it.copy(
-                                switchAxis = hops,
-                                finalModelId = hops.lastOrNull()?.modelId ?: it.finalModelId,
-                                finalProviderName = hops.lastOrNull()?.providerName ?: it.finalProviderName,
+                                switchAxis = mergedAxis,
+                                finalModelId = mergedAxis.lastOrNull()?.modelId ?: it.finalModelId,
+                                finalProviderName = mergedAxis.lastOrNull()?.providerName ?: it.finalProviderName,
                             )
                         }
                     },
@@ -573,13 +656,13 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
                                 status = MediaJobStatus.COMPLETED,
                                 finalModelId = routed.resolvedModelId,
                                 finalProviderName = routed.winningChannel.providerDisplayName,
-                                switchAxis = routed.switchAxis,
+                                switchAxis = prefixHops + routed.switchAxis,
                             )
                         }
                     }
                     is RoutedResult.Exhausted -> {
                         updateVideoItem(jobId) {
-                            it.copy(status = MediaJobStatus.EXHAUSTED, switchAxis = routed.switchAxis)
+                            it.copy(status = MediaJobStatus.EXHAUSTED, switchAxis = prefixHops + routed.switchAxis)
                         }
                     }
                 }
@@ -738,6 +821,72 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleIncludeTinyModels(enabled: Boolean) {
         _uiState.update { it.copy(settings = it.settings.copy(includeTinyModels = enabled)) }
         schedulePersist()
+    }
+
+    fun toggleAutoTranslateMediaPrompts(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(autoTranslateMediaPrompts = enabled)) }
+        schedulePersist()
+    }
+
+    fun exportBackupToUri(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val s = _uiState.value
+                    val payload = repo.encodeSnapshot(
+                        WorkbenchSnapshot(
+                            conversations = s.conversations,
+                            images = s.images,
+                            videos = s.videos,
+                            channels = s.channels,
+                            customSources = s.customSources,
+                            settings = s.settings,
+                            lastDiscovery = s.lastDiscovery,
+                        ),
+                    )
+                    val ctx = getApplication<Application>()
+                    ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    } ?: error("无法打开目标文件")
+                    "已导出 ${s.conversations.size} 条对话与 ${s.customSources.size} 个自定义源"
+                }
+            }
+            showToast(result.getOrElse { "导出备份失败: ${it.message}" })
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val ctx = getApplication<Application>()
+                    val raw = ctx.contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: error("无法读取备份文件")
+                    repo.decodeSnapshot(raw).getOrThrow()
+                }
+            }
+            result.onSuccess { imported ->
+                _uiState.update { cur ->
+                    val mergedConvs = (imported.conversations + cur.conversations)
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.updatedAtMs }
+                    val mergedSources = (imported.customSources + cur.customSources).distinctBy { it.id }
+                    val mergedChannels = ChannelDiscoveryEngine.mergeChannels(cur.channels, imported.channels)
+                    cur.copy(
+                        conversations = mergedConvs.ifEmpty { cur.conversations },
+                        activeConversationId = mergedConvs.firstOrNull()?.id ?: cur.activeConversationId,
+                        customSources = mergedSources,
+                        channels = mergedChannels,
+                        settings = imported.settings,
+                        toastMessage = "已无损合并 ${imported.conversations.size} 条历史对话与自定义通道",
+                    )
+                }
+                schedulePersist()
+            }.onFailure {
+                showToast("导入失败：备份文件格式无效")
+            }
+        }
     }
 
     // ==================== INTERNAL STATE HELPERS ====================

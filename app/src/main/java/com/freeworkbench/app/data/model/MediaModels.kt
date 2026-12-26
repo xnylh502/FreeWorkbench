@@ -37,6 +37,7 @@ enum class MediaJobStatus {
 data class GeneratedImageItem(
     val id: String,
     val prompt: String,
+    val translatedPrompt: String = "",
     val negativePrompt: String = "",
     val styleLabel: String = "",
     val width: Int = 768,
@@ -71,6 +72,7 @@ enum class VideoResolutionOption(
 data class GeneratedVideoItem(
     val id: String,
     val prompt: String,
+    val translatedPrompt: String = "",
     val negativePrompt: String = "",
     val mode: VideoGenerationMode = VideoGenerationMode.TEXT_TO_VIDEO,
     val sourceImagePath: String = "",

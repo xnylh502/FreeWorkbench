@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,7 +64,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +87,7 @@ import com.freeworkbench.app.ui.components.ChannelSwitchAxis
 import com.freeworkbench.app.ui.components.QuickChannelSheet
 import com.freeworkbench.app.ui.state.WorkbenchUiState
 import com.freeworkbench.app.ui.theme.EmeraldAccent
+import com.freeworkbench.app.ui.theme.EmeraldSoftBg
 import com.freeworkbench.app.ui.theme.LocalWorkbenchColors
 import com.freeworkbench.app.ui.theme.VioletSoftBg
 import com.freeworkbench.app.ui.theme.VioletStudio
@@ -100,9 +106,12 @@ fun VideoStudioScreen(
     onDelete: (String) -> Unit,
     onPinChannel: (String?) -> Unit,
     onDiscover: () -> Unit,
+    onToggleAutoTranslate: (Boolean) -> Unit,
+    onCopyToast: (String) -> Unit,
 ) {
     val extras = LocalWorkbenchColors.current
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     var prompt by rememberSaveable { mutableStateOf("") }
     var mode by rememberSaveable { mutableStateOf(VideoGenerationMode.TEXT_TO_VIDEO) }
@@ -284,9 +293,9 @@ fun VideoStudioScreen(
                             if (prompt.isEmpty()) {
                                 Text(
                                     text = if (mode == VideoGenerationMode.TEXT_TO_VIDEO) {
-                                        "描述镜头与动态画面（如：A golden retriever running on a sunny beach, cinematic slow motion）"
+                                        "用任意语言描述镜头与动作（如：一只橘猫在阳光草地上吃草，慢镜头特写；将自动转英文）"
                                     } else {
-                                        "描述让这张图片动起来的效果（如：camera slowly zooms in, hair blowing in the wind）"
+                                        "用任意语言描述让这张图动起来的效果（如：镜头缓慢推进，微风吹动发丝；将自动转英文）"
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = extras.textMuted,
@@ -303,6 +312,40 @@ fun VideoStudioScreen(
                                 cursorBrush = SolidColor(VioletStudio),
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                        }
+
+                        // Auto-translate toggle pill
+                        val autoTranslate = state.settings.autoTranslateMediaPrompts
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (autoTranslate) EmeraldSoftBg else MaterialTheme.colorScheme.background.copy(alpha = 0.5f),
+                            border = BorderStroke(0.75.dp, if (autoTranslate) EmeraldAccent.copy(alpha = 0.5f) else extras.hairlineBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleAutoTranslate(!autoTranslate) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Translate,
+                                    contentDescription = null,
+                                    tint = if (autoTranslate) EmeraldAccent else extras.textMuted,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = if (autoTranslate) {
+                                        "自动多语言英译已开：任意语言自动润色为视频模型可懂英文镜头词"
+                                    } else {
+                                        "自动多语言英译已关（点击开启，避免中文直出跑题）"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (autoTranslate) EmeraldAccent else extras.textMuted,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
 
                         // Duration & Resolution Controls
@@ -398,7 +441,7 @@ fun VideoStudioScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "内置 LTX-Video-Distilled / CogVideoX-2B / ModelScope / Wan2.1 & Wan2.2 ZeroGPU 免 Key 节点自动切换",
+                            text = "支持任意语言输入并自动转英文镜头词，调度 LTX-Video / CogVideoX / ModelScope / Wan2.1 & Wan2.2 免费节点",
                             style = MaterialTheme.typography.bodySmall,
                             color = extras.textMuted,
                             modifier = Modifier.padding(horizontal = 24.dp),
@@ -414,6 +457,10 @@ fun VideoStudioScreen(
                             if (item.localFilePath.isNotBlank()) {
                                 MediaSaver.shareFile(context, File(item.localFilePath), "video/mp4")
                             }
+                        },
+                        onCopyEnglishPrompt = { en ->
+                            clipboard.setText(AnnotatedString(en))
+                            onCopyToast("已复制英译提示词")
                         },
                         onDelete = { onDelete(item.id) },
                     )
@@ -441,6 +488,7 @@ private fun GeneratedVideoCard(
     item: GeneratedVideoItem,
     onSave: () -> Unit,
     onShare: () -> Unit,
+    onCopyEnglishPrompt: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
     val extras = LocalWorkbenchColors.current
@@ -479,7 +527,7 @@ private fun GeneratedVideoCard(
                         ) {
                             CircularProgressIndicator(color = VioletStudio, strokeWidth = 2.6.dp)
                             Text(
-                                text = "正在调度免 Key ZeroGPU 视频集群（遇配额满将自动切换）",
+                                text = "正在转换提示词并调度免 Key ZeroGPU 视频集群",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = extras.textMuted,
                             )
@@ -520,6 +568,43 @@ private fun GeneratedVideoCard(
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
+
+            if (item.translatedPrompt.isNotBlank() && item.translatedPrompt != item.prompt) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onCopyEnglishPrompt(item.translatedPrompt) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Translate,
+                            contentDescription = null,
+                            tint = EmeraldAccent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = item.translatedPrompt,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = extras.textMuted,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "复制英文提示词",
+                            tint = extras.textMuted,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -128,6 +128,9 @@ object GradioPayloadBuilder {
                         )
                     }
                 }
+                lowerName.contains("input_image") && lowerComp == "textbox" && req.uploadedImagePath != null -> {
+                    JsonPrimitive(req.uploadedImagePath)
+                }
                 lowerName.contains("negative") && lowerComp == "textbox" -> {
                     if (req.negativePrompt.isNotBlank()) JsonPrimitive(req.negativePrompt)
                     else param.defaultValue ?: JsonPrimitive("")

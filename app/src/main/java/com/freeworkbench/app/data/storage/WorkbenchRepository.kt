@@ -51,6 +51,12 @@ class WorkbenchRepository(private val context: Context) {
         }
     }
 
+    fun encodeSnapshot(snapshot: WorkbenchSnapshot): String = json.encodeToString(snapshot)
+
+    fun decodeSnapshot(rawJson: String): Result<WorkbenchSnapshot> = runCatching {
+        json.decodeFromString<WorkbenchSnapshot>(rawJson)
+    }
+
     fun newMediaFile(prefix: String, extension: String): File {
         val safeExt = extension.trimStart('.').ifBlank { "bin" }
         return File(mediaDir, "${prefix}_${System.currentTimeMillis()}_${(1000..9999).random()}.$safeExt")

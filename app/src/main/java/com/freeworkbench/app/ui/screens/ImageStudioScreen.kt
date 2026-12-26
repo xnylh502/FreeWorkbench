@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,7 +61,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +81,7 @@ import com.freeworkbench.app.ui.components.ChannelSwitchAxis
 import com.freeworkbench.app.ui.components.QuickChannelSheet
 import com.freeworkbench.app.ui.state.WorkbenchUiState
 import com.freeworkbench.app.ui.theme.EmeraldAccent
+import com.freeworkbench.app.ui.theme.EmeraldSoftBg
 import com.freeworkbench.app.ui.theme.LocalWorkbenchColors
 import com.freeworkbench.app.ui.theme.VioletStudio
 import com.freeworkbench.app.util.MediaSaver
@@ -92,9 +98,12 @@ fun ImageStudioScreen(
     onSendToVideo: (String) -> Unit,
     onPinChannel: (String?) -> Unit,
     onDiscover: () -> Unit,
+    onToggleAutoTranslate: (Boolean) -> Unit,
+    onCopyToast: (String) -> Unit,
 ) {
     val extras = LocalWorkbenchColors.current
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     var prompt by rememberSaveable { mutableStateOf("") }
     var negativePrompt by rememberSaveable { mutableStateOf("") }
@@ -237,6 +246,40 @@ fun ImageStudioScreen(
                             }
                         }
 
+                        // Auto-translate multi-language prompt toggle pill
+                        val autoTranslate = state.settings.autoTranslateMediaPrompts
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (autoTranslate) EmeraldSoftBg else MaterialTheme.colorScheme.background.copy(alpha = 0.5f),
+                            border = BorderStroke(0.75.dp, if (autoTranslate) EmeraldAccent.copy(alpha = 0.5f) else extras.hairlineBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleAutoTranslate(!autoTranslate) },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Translate,
+                                    contentDescription = null,
+                                    tint = if (autoTranslate) EmeraldAccent else extras.textMuted,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = if (autoTranslate) {
+                                        "自动多语言英译已开：中/日/韩等任意语言自动转为模型可懂英文画面词"
+                                    } else {
+                                        "自动多语言英译已关（点击开启，避免中文直出跑题）"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (autoTranslate) EmeraldAccent else extras.textMuted,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+
                         // Style Presets
                         Row(
                             modifier = Modifier
@@ -332,7 +375,7 @@ fun ImageStudioScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "自动调度 Pollinations SANA / HF FLUX.1-schnell / SDXL-Lightning / AI Horde 135+ 社区模型",
+                            text = "输入任意语言描述，工作台将自动转为英文视觉词，并顺延调度 Pollinations / FLUX.1 / SDXL / AI Horde 免费通道",
                             style = MaterialTheme.typography.bodySmall,
                             color = extras.textMuted,
                             modifier = Modifier.padding(horizontal = 24.dp),
@@ -357,6 +400,10 @@ fun ImageStudioScreen(
                         },
                         onSendToVideo = {
                             if (item.localFilePath.isNotBlank()) onSendToVideo(item.localFilePath)
+                        },
+                        onCopyEnglishPrompt = { en ->
+                            clipboard.setText(AnnotatedString(en))
+                            onCopyToast("已复制英译提示词")
                         },
                         onDelete = { onDelete(item.id) },
                     )
@@ -420,6 +467,7 @@ private fun GeneratedImageCard(
     onShare: () -> Unit,
     onRetryNextChannel: () -> Unit,
     onSendToVideo: () -> Unit,
+    onCopyEnglishPrompt: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
     val extras = LocalWorkbenchColors.current
@@ -459,7 +507,7 @@ private fun GeneratedImageCard(
                         ) {
                             CircularProgressIndicator(color = EmeraldAccent, strokeWidth = 2.6.dp)
                             Text(
-                                text = "正在调用免 Key 生图通道（限流将自动切换）",
+                                text = "正在转换提示词并调度免 Key 生图通道",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = extras.textMuted,
                             )
@@ -503,6 +551,43 @@ private fun GeneratedImageCard(
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
+
+            if (item.translatedPrompt.isNotBlank() && item.translatedPrompt != item.prompt) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onCopyEnglishPrompt(item.translatedPrompt) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Translate,
+                            contentDescription = null,
+                            tint = EmeraldAccent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = item.translatedPrompt,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = extras.textMuted,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "复制英文提示词",
+                            tint = extras.textMuted,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

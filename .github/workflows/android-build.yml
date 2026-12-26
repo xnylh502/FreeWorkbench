@@ -26,12 +26,20 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare Release Keystore
+      - name: Prepare Permanent Release Keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
-          keytool -genkeypair -v -keystore release.keystore -storetype PKCS12 \
-            -alias freeworkbench -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass freeworkbench2026 -keypass freeworkbench2026 \
-            -dname "CN=FreeWorkbench, OU=Community, O=FreeWorkbench, L=Tokyo, ST=Tokyo, C=JP"
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > release.keystore
+            echo "Loaded permanent release.keystore from GitHub Actions secret."
+          else
+            echo "No secret keystore found (e.g. fork PR); generating ephemeral keystore for CI check."
+            keytool -genkeypair -v -keystore release.keystore -storetype PKCS12 \
+              -alias freeworkbench -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass freeworkbench2026 -keypass freeworkbench2026 \
+              -dname "CN=FreeWorkbench, OU=Community, O=FreeWorkbench, L=Tokyo, ST=Tokyo, C=JP"
+          fi
 
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest --no-daemon
@@ -64,22 +72,19 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           cat <<'EOF' > release-notes.md
-          ## 免费工作台 (FreeWorkbench)
+          ## 免费工作台 (FreeWorkbench) v1.1.0
 
-          零 API Key · ChatGPT 前端美学 · 全网免 Key 免费模型自动发现与限流无感顺延切换的原生 Android AI 客户端。
+          ### 本次更新亮点
+          - **全语言自动转模型级英文视觉提示词（默认开启）**：
+            - 在「免 Key 生图」与「免 Key 视频」中输入中文、日文、韩文或任意语种（例如 `生成一个豌豆射手`、`生成一个猫在吃草`），工作台会自动先调用内置免 Key 聊天大模型将其精准翻译并润色为 FLUX / SDXL / LTX-Video / Wan 模型原生可懂的英文视觉描述词（大模型全忙时自动降级免 Key 机器翻译兜底，彻底解决中文出图/出视频跑题）。
+            - 通道切换轴最前端新增「提示词英译」节点，作品卡片下方直接展示实际发给模型的英文词并支持一键复制，也可随时关闭开关直发原词。
+          - **永久一致签名 + 历史记录无损备份/合并**：
+            - 自 `v1.1.0` 起已锁定永久固定发布签名，**后续所有版本（`v1.1.0` → `v1.2.0` → …）均可直接覆盖安装、完整保留所有对话与通道历史记录**。
+            - 设置页新增「导出备份 / 导入合并」功能，支持将对话记录、自定义免 Key 源与配置导出为 JSON 随时恢复。
+            - 修复了 `LTX-Video-Distilled` 在图生视频模式下文本路径参数适配问题。
 
-          ### 核心亮点
-          - **零密钥开箱即用**：内置并动态探测 Pollinations Classic、LLM7 Free Turbo、AI Horde 分布式集群（20+ 在线聊天模型 / 130+ 生图模型）及 Hugging Face 公开 ZeroGPU Spaces。
-          - **可视化通道切换轴 (Switch Axis)**：遇 429 限流、额度耗尽、排队过久或节点异常时不报错中断，实时顺延切换下一通道，并在切换轴每个节点明确标注真实模型型号、来源、耗时与冷却状态。
-          - **三大独立工作环境 + 通道雷达**：
-            - **自由对话工作台**：ChatGPT 浅色 / 深灰 / 纯黑 OLED 主题、侧边历史抽屉、流式 Markdown & 代码块一键复制
-            - **免 Key 生图工作台**：风格/比例预设、画廊全屏预览、保存相册、一键传入图生视频
-            - **免 Key 视频工作台**：文生视频 / 图生视频、混合首帧兜底、内置 Media3 播放器与 MP4 保存
-            - **全网免费通道雷达**：一键扫描全网免费节点，支持添加自定义免 Key OpenAI 接口、HF Space 或远程 JSON 订阅
-
-          ### 安装说明
-          点击下方 Assets 中的 APK 文件直接下载，支持 Android 7.0+ (API 24+) 设备直接安装。
+          > **从 v1.0.0 升级提示**：因 `v1.0.0` 为首次临时 CI 签名构建，本次从 `v1.0.0` 升级至 `v1.1.0` 如系统提示“签名不一致”，请先卸载旧版再安装 `v1.1.0`。自 `v1.1.0` 起后续所有新版本均支持直接覆盖升级、不丢任何历史记录。
           EOF
           gh release create "${TAG}" "${APK_NAME}" \
-            --title "免费工作台 ${TAG} (Android 签名安装包)" \
+            --title "免费工作台 ${TAG} (全语言英译提示词 + 永久签名可覆盖升级)" \
             --notes-file release-notes.md

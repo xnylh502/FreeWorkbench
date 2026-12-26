@@ -153,6 +153,8 @@ private fun WorkbenchRoot(viewModel: WorkbenchViewModel) {
                         onSendToVideo = viewModel::sendImageToVideoStudio,
                         onPinChannel = viewModel::pinImageChannel,
                         onDiscover = { viewModel.discoverChannels(silent = false) },
+                        onToggleAutoTranslate = viewModel::toggleAutoTranslateMediaPrompts,
+                        onCopyToast = viewModel::showToast,
                     )
                     WorkspaceTab.VIDEO -> VideoStudioScreen(
                         state = state,
@@ -165,6 +167,8 @@ private fun WorkbenchRoot(viewModel: WorkbenchViewModel) {
                         onDelete = viewModel::deleteVideoItem,
                         onPinChannel = viewModel::pinVideoChannel,
                         onDiscover = { viewModel.discoverChannels(silent = false) },
+                        onToggleAutoTranslate = viewModel::toggleAutoTranslateMediaPrompts,
+                        onCopyToast = viewModel::showToast,
                     )
                     WorkspaceTab.RADAR -> ChannelRadarScreen(
                         state = state,
@@ -187,9 +191,12 @@ private fun WorkbenchRoot(viewModel: WorkbenchViewModel) {
             settings = state.settings,
             onUpdateTheme = viewModel::updateThemeMode,
             onUpdateStrategy = viewModel::updateRoutingStrategy,
+            onToggleAutoTranslate = viewModel::toggleAutoTranslateMediaPrompts,
             onToggleHybridVideo = viewModel::toggleHybridVideoFallback,
             onToggleTinyModels = viewModel::toggleIncludeTinyModels,
             onUpdateSystemPrompt = viewModel::updateDefaultSystemPrompt,
+            onExportBackup = viewModel::exportBackupToUri,
+            onImportBackup = viewModel::importBackupFromUri,
             onDismiss = { showSettings = false },
         )
     }
